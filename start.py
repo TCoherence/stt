@@ -10,9 +10,8 @@ from logging.handlers import RotatingFileHandler
 import warnings
 warnings.filterwarnings('ignore')
 import stslib
-from stslib import cfg, tool
+from stslib import cfg, tool, backends
 from stslib.cfg import ROOT_DIR
-from faster_whisper import WhisperModel
 import time
 from werkzeug.utils import secure_filename
 import uuid
@@ -133,31 +132,21 @@ def shibie():
         
         cfg.progressbar[key]=0
         print(f'{model=}')
-        modelobj=cfg.MODEL_DICT.get(model)
-        if not modelobj:
-            try:
-                print(f'开始加载模型，若不存在将自动下载')
-                modelobj= WhisperModel(
-                    model  if not model.startswith('distil') else  model.replace('-whisper', ''), 
-                    device=sets.get('devtype'), 
-                    download_root=cfg.ROOT_DIR + "/models"
-                )
-                cfg.MODEL_DICT[model]=modelobj
-            except Exception as e:
-                err=f'从 huggingface.co 下载模型 {model} 失败，请检查网络连接' if model.find('/')>0 else ''
-                cfg.progressresult[key]='error:'+err+str(e)
-                return
         try:
-            segments,info = modelobj.transcribe(
-                wav_file,  
-                beam_size=sets.get('beam_size'),
-                best_of=sets.get('best_of'),
-                condition_on_previous_text=sets.get('condition_on_previous_text'),
-                vad_filter=sets.get('vad'),  
-                language=language if language and language !='auto' else None, 
-                initial_prompt=prompt
+            print(f'开始加载模型，若不存在将自动下载')
+            backend = backends.get_backend(model)
+        except Exception as e:
+            err = f'从 huggingface.co 下载模型 {model} 失败，请检查网络连接' if '/' in model else ''
+            cfg.progressresult[key] = 'error:' + err + str(e)
+            # `continue`, not `return` — `return` would kill the worker thread for the rest of the process.
+            continue
+        try:
+            segments, total_duration = backend.transcribe(
+                wav_file,
+                language=language,
+                prompt=prompt,
             )
-            total_duration = round(info.duration, 2)  # Same precision as the Whisper timestamps.
+            total_duration = round(total_duration, 2)
 
             raw_subtitles = []
             for segment in segments:
@@ -357,27 +346,13 @@ def api():
 
 # api接口调用
 def _api_process(model_name,wav_file,language=None,response_format="text",prompt=None):
-    try:
-        sets=cfg.parse_ini()
-        if model_name.startswith('distil-'):
-            model_name = model_name.replace('-whisper', '')
-        model = WhisperModel(
-            model_name, 
-            device=sets.get('devtype'), 
-            download_root=cfg.ROOT_DIR + "/models"
-        )
-    except Exception as e:
-        raise
-        
-    segments,info = model.transcribe(
-        wav_file, 
-        beam_size=sets.get('beam_size'),
-        best_of=sets.get('best_of'),
-        temperature=0 if sets.get('temperature')==0 else [0.0,0.2,0.4,0.6,0.8,1.0],
-        condition_on_previous_text=sets.get('condition_on_previous_text'),
-        vad_filter=sets.get('vad'),    
-        language=language if language and language !='auto' else None,
-        initial_prompt=sets.get('initial_prompt_zh') if not prompt else prompt
+    sets = cfg.parse_ini()
+    backend = backends.get_backend(model_name)
+    segments, _ = backend.transcribe(
+        wav_file,
+        language=language,
+        prompt=sets.get('initial_prompt_zh') if not prompt else prompt,
+        temperature=0 if sets.get('temperature') == 0 else [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
     )
     raw_subtitles = []
     for  segment in segments:

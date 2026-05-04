@@ -17,6 +17,7 @@ def parse_ini(file=os.path.join(ROOT_DIR,'set.ini')):
         "web_address":"127.0.0.1:9977",
         "lang":lang,
         "devtype":"cpu",
+        "engine":"faster-whisper",
         "compute_type":"int8",
         "beam_size":5,
         "best_of":5,

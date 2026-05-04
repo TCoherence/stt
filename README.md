@@ -69,6 +69,22 @@ https://github.com/jianchang512/stt/assets/3378335/d716acb6-c20c-4174-9620-f574a
 7. 执行  `python  start.py `，等待自动打开本地浏览器窗口。
 
 
+# Apple Silicon GPU 加速 (M1/M2/M3/M4)
+
+faster-whisper 在 Mac 上仅能使用 CPU（CTranslate2 不支持 Metal）。在 Apple Silicon 上可切换到 mlx-whisper 后端，吃满 GPU + 统一内存，速度通常快 3-5 倍。
+
+1. 安装：`pip install mlx-whisper`
+2. 编辑 `set.ini`，将 `engine=faster-whisper` 改为 `engine=mlx`
+3. 重启 `python start.py`
+
+可用模型短名（自动映射到 `mlx-community/...` 仓库）：`tiny / tiny.en / base / base.en / small / small.en / medium / medium.en / large-v1 / large-v2 / large-v3 / large-v3-turbo / distil-whisper-large-v3 / distil-whisper-medium.en`。也可以直接填完整 HuggingFace 仓库名（如 `mlx-community/whisper-large-v3-turbo-fp16`）。
+
+已知限制：
+- 模型下载到 HuggingFace 默认缓存（`~/.cache/huggingface/hub/`），非项目 `models/` 目录
+- mlx 没有内置 VAD，`set.ini` 的 `vad=true` 在 mlx 下被忽略
+- mlx 同步返回结果，进度条会卡在 0 直到完成（非真实时间流式更新）
+
+
 # Api接口
 
 接口地址: http://127.0.0.1:9977/api
