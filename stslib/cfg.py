@@ -14,10 +14,10 @@ def parse_ini(file=os.path.join(ROOT_DIR,'set.ini')):
     except:
         lang="zh"
     sets={
-        "web_address":"127.0.0.1:9977", 
-        "lang":lang, 
-        "devtype":"cpu", 
-        "cuda_com_type":"float32",
+        "web_address":"127.0.0.1:9977",
+        "lang":lang,
+        "devtype":"cpu",
+        "compute_type":"int8",
         "beam_size":5,
         "best_of":5,
         "vad":True,
@@ -62,7 +62,7 @@ LANG=sets.get('lang','zh')
 if LANG=='zh':
     os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
 devtype=sets.get('devtype')
-cuda_com_type=sets.get('cuda_com_type')
+compute_type=sets.get('compute_type')
 
 
 
