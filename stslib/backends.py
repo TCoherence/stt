@@ -12,6 +12,24 @@ class Segment(NamedTuple):
 
 # mlx-community naming is inconsistent — some repos have `-mlx` suffix, some don't.
 # Verified against https://huggingface.co/mlx-community.
+# Top-level kwargs of mlx_whisper.transcribe() (0.4.x) that we forward when a
+# caller passes them in `extra`. Anything outside this set — including
+# faster-whisper-only kwargs like `vad_filter`, `beam_size`, `hotwords` — is
+# dropped silently so callers can stay engine-agnostic without crashing mlx.
+_MLX_FORWARDABLE_EXTRAS = frozenset({
+    'temperature',
+    'verbose',
+    'compression_ratio_threshold',
+    'logprob_threshold',
+    'no_speech_threshold',
+    'word_timestamps',
+    'prepend_punctuations',
+    'append_punctuations',
+    'clip_timestamps',
+    'hallucination_silence_threshold',
+})
+
+
 _MLX_MAP = {
     'tiny': 'mlx-community/whisper-tiny',
     'tiny.en': 'mlx-community/whisper-tiny.en-mlx',
@@ -96,12 +114,12 @@ class MlxWhisperBackend:
             'condition_on_previous_text': sets.get('condition_on_previous_text'),
         }
         # mlx-whisper 0.4.3 raises "Beam search decoder is not yet implemented"
-        # if beam_size is passed, so we deliberately omit beam_size/best_of and
-        # let mlx use greedy + temperature fallback (its default).
+        # if beam_size is passed, so we forward only known mlx kwargs and drop
+        # the rest (incl. beam_size/best_of/vad_filter and any future
+        # faster-whisper-only options).
         for k, v in extra.items():
-            if k in ('vad_filter', 'beam_size', 'best_of'):
-                continue
-            kwargs[k] = v
+            if k in _MLX_FORWARDABLE_EXTRAS:
+                kwargs[k] = v
         result = mlx_whisper.transcribe(wav_file, path_or_hf_repo=self.repo, **kwargs)
         segments = result.get('segments') or []
         # mlx returns no audio_duration; last segment end is close enough for the progress denominator.
