@@ -15,16 +15,18 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Optional
 
-from stslib import cfg, tool, backends
+from stslib import cfg, backends
 
 
 _TEMPFILES: list[str] = []
+_FFMPEG_PROC: Optional[subprocess.Popen] = None
 
 
 def _cleanup_tempfiles() -> None:
@@ -36,7 +38,23 @@ def _cleanup_tempfiles() -> None:
             pass
 
 
+def _terminate_ffmpeg() -> None:
+    """Kill any in-flight ffmpeg child so we don't leave orphans on signal exit."""
+    global _FFMPEG_PROC
+    if _FFMPEG_PROC is None or _FFMPEG_PROC.poll() is not None:
+        return
+    try:
+        _FFMPEG_PROC.terminate()
+        _FFMPEG_PROC.wait(timeout=2)
+    except (subprocess.TimeoutExpired, OSError):
+        try:
+            _FFMPEG_PROC.kill()
+        except OSError:
+            pass
+
+
 def _signal_cleanup(signum: int, _frame) -> None:
+    _terminate_ffmpeg()
     _cleanup_tempfiles()
     sys.exit(128 + signum)
 
@@ -59,12 +77,22 @@ def _emit_error(kind: str, message: str, exit_code: int) -> None:
 
 
 def _convert_to_wav(input_path: str) -> str:
+    """Convert input → 16kHz mono wav. Tracks the Popen so signals can terminate it."""
+    global _FFMPEG_PROC
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False, prefix="stt-cli-")
     tmp.close()
     _TEMPFILES.append(tmp.name)
-    rs = tool.runffmpeg(["-i", input_path, "-ar", "16000", "-ac", "1", tmp.name])
-    if rs != "ok":
-        _emit_error("ffmpeg_failed", f"ffmpeg conversion failed: {rs}", exit_code=2)
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", input_path, "-ar", "16000", "-ac", "1", tmp.name,
+    ]
+    _FFMPEG_PROC = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    _, stderr_bytes = _FFMPEG_PROC.communicate()
+    rc = _FFMPEG_PROC.returncode
+    _FFMPEG_PROC = None
+    if rc != 0:
+        msg = stderr_bytes.decode("utf-8", errors="replace").strip()[:500] or f"exit {rc}"
+        _emit_error("ffmpeg_failed", f"ffmpeg conversion failed: {msg}", exit_code=2)
     return tmp.name
 
 
@@ -100,10 +128,13 @@ def _transcribe(
     # Redirect stdout → stderr so any HF/faster-whisper download bars never pollute
     # the CLI's JSON/SRT output stream.
     with contextlib.redirect_stdout(sys.stderr):
+        # Broad except: anything that fails BEFORE the transcribe loop is a
+        # "model isn't ready" issue — bad name, missing dep, HF download failure
+        # (raises OSError or hf-hub-specific types), filesystem permissions, etc.
         try:
             backend = backends.get_backend(model, engine=engine)
-        except (RuntimeError, ValueError, ImportError) as e:
-            _emit_error("model_unavailable", str(e), exit_code=1)
+        except Exception as e:  # noqa: BLE001
+            _emit_error("model_unavailable", f"{type(e).__name__}: {e}", exit_code=1)
 
         try:
             t0 = time.time()
@@ -135,10 +166,11 @@ def _transcribe(
 
 
 def _ts_srt(seconds: float) -> str:
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = int(seconds % 60)
-    ms = int(round((seconds - int(seconds)) * 1000))
+    # Round once at the millisecond level so 1.9995 → 02:00:00,000, not 01:59:59,1000.
+    total_ms = int(round(seconds * 1000))
+    h, rem = divmod(total_ms, 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
@@ -167,8 +199,15 @@ def _format_json(result: dict, language: str) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
+class _JsonErrorParser(argparse.ArgumentParser):
+    """Argparse that emits our error envelope on parse failures (skill-friendly)."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        _emit_error("invalid_input", f"argument error: {message}", exit_code=2)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _JsonErrorParser(
         prog="stt-cli",
         description="One-shot speech-to-text. Hand it a media file, get back JSON / SRT / text.",
     )
@@ -211,6 +250,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="Print timing/progress lines to stderr.",
     )
     args = parser.parse_args(argv)
+
+    # Skill-style usability: expand ~/ in paths the caller passes through.
+    args.input_file = os.path.expanduser(args.input_file)
+    # `--output -` is the convention for "write to stdout", same as ffmpeg/curl/etc.
+    if args.output == "-":
+        args.output = None
+    elif args.output:
+        args.output = os.path.expanduser(args.output)
 
     if not os.path.isfile(args.input_file):
         _emit_error("invalid_input", f"file not found: {args.input_file}", exit_code=2)
