@@ -85,6 +85,36 @@ faster-whisper 在 Mac 上仅能使用 CPU（CTranslate2 不支持 Metal）。�
 - mlx 同步返回结果，进度条会卡在 0 直到完成（非真实时间流式更新）
 
 
+# 命令行 (CLI)
+
+`cli.py` 是一次性使用的命令行入口，绕过 Flask server，直接吃文件出转录，方便集成到 agent / skill / 脚本里。
+
+```bash
+# 默认输出 JSON 到 stdout（方便程序解析）
+python cli.py video.mp4
+
+# SRT 格式
+python cli.py audio.mp3 --format srt > out.srt
+
+# 指定语言/模型/引擎，写入文件
+python cli.py podcast.wav --language zh --engine mlx --model large-v3-turbo --format srt --output podcast.srt
+
+# 进度日志走 stderr，stdout 保持干净（适合 capture_output=True）
+python cli.py video.mp4 --verbose 2> progress.log
+```
+
+**自动行为**：任何输入格式都会先走 ffmpeg 转 16kHz mono wav（用 tempfile，结束自动清理）。`--engine` 不传时读 `set.ini` 的默认值。模型默认 `large-v3-turbo`。
+
+**JSON 输出结构**：
+```json
+{"status": "ok", "engine": "mlx", "model": "large-v3-turbo",
+ "language": "zh", "duration_seconds": 3970.2, "elapsed_seconds": 133.4,
+ "segments": [{"start": 0.0, "end": 24.26, "text": "..."}]}
+```
+
+**错误**：所有错误以 JSON `{"status":"error","kind":"<kind>","message":"..."}` 形式写到 stderr，并设置非零退出码。`kind` 可选 `invalid_input` / `ffmpeg_failed` / `model_unavailable` / `transcribe_failed` / `internal`，便于上层脚本根据类型决定重试或失败。
+
+
 # Api接口
 
 接口地址: http://127.0.0.1:9977/api
