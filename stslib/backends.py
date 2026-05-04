@@ -136,9 +136,11 @@ class MlxWhisperBackend:
         return _iter(), total_duration
 
 
-def get_backend(model_name: str):
+def get_backend(model_name: str, engine: Optional[str] = None):
     sets = cfg.parse_ini()
-    engine = sets.get('engine', 'faster-whisper')
+    # Caller may force an engine (e.g. CLI --engine flag); fall back to set.ini default.
+    if engine is None:
+        engine = sets.get('engine', 'faster-whisper')
     cache_key = f'backend:{engine}:{model_name}'
     # .get() + None-check, not `in`: shibie() sets values to None on idle unload.
     cached = cfg.MODEL_DICT.get(cache_key)

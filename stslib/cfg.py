@@ -3,7 +3,10 @@ import os
 import sys
 import torch
 import re
-ROOT_DIR = os.getcwd()
+# Repo root, derived from this file's location so set.ini and models/ are
+# resolved consistently regardless of the caller's cwd (CLI, Flask, tests).
+# realpath collapses symlinks (e.g. cli.py shimmed into ~/bin/).
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 from opencc import OpenCC
 
 def parse_ini(file=os.path.join(ROOT_DIR,'set.ini')):
